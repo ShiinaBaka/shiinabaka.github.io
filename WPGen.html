@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Music Card Generator v23 (Final)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        :root {
+            --card-width: 200px;
+            --glass-bg: rgba(255, 255, 255, 0.85);
+            --accent-color: #0a84ff;
+            --bg-dark: #121212;
+            --panel-bg: #1e1e1e;
+            --border-color: #333;
+            --text-muted: #888;
+        }
+
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+
+        body {
+            margin: 0; padding: 0;
+            background-color: var(--bg-dark);
+            color: white;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+            height: 100vh; width: 100vw;
+            overflow: hidden;
+            display: flex;
+        }
+
+        /* --- 布局 --- */
+        .app-container { display: flex; width: 100%; height: 100%; }
+        .canvas-section { flex: 1; position: relative; display: flex; flex-direction: column; overflow: hidden; background: #000; }
+        .sidebar-section {
+            width: 340px;
+            background: var(--panel-bg);
+            border-left: 1px solid var(--border-color);
+            display: flex; flex-direction: column;
+            z-index: 500;
+            box-shadow: -5px 0 20px rgba(0,0,0,0.3);
+        }
+
+        /* --- 顶部栏 --- */
+        .top-bar {
+            position: absolute; top: 15px; left: 0; right: 0;
+            display: flex; justify-content: center; gap: 8px;
+            z-index: 100; pointer-events: none;
+        }
+        .top-bar button { pointer-events: auto; }
+
+        .action-btn {
+            background: rgba(40,40,40,0.6);
+            border: 1px solid rgba(255,255,255,0.1);
+            color: #ddd;
+            padding: 6px 14px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 12px;
+            backdrop-filter: blur(10px);
+            transition: all 0.2s;
+        }
+        .action-btn:hover { background: rgba(60,60,60,0.8); transform: translateY(-1px); }
+        .action-btn.active {
+            background: var(--accent-color);
+            border-color: var(--accent-color);
+            color: white;
+            box-shadow: 0 2px 8px rgba(10, 132, 255, 0.4);
+        }
+
+        /* --- 画布视口 --- */
+        #canvas-viewport {
+            flex: 1; width: 100%; height: 100%;
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden; position: relative;
+            background-image: radial-gradient(#222 1px, transparent 1px);
+            background-size: 20px 20px;
+            cursor: grab;
+        }
+        #canvas-viewport:active { cursor: grabbing; }
+
+        #scale-wrapper {
+            transform-origin: center center;
+            transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+            box-shadow: 0 0 150px rgba(0,0,0,0.8);
+        }
+
+        #wallpaper-area {
+            width: 1200px; height: 675px; 
+            background-color: #1c1c1e;
+            position: relative; overflow: hidden; 
+            transition: background 0.3s;
+        }
+        #wallpaper-area.bg-light { background-color: #f2f2f7; }
+        #wallpaper-area.bg-dark { background-color: #1c1c1e; }
+
+        /* --- 操作提示 (Canvas Overlay) --- */
+        .canvas-tips {
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.6); backdrop-filter: blur(10px);
+            padding: 8px 16px; border-radius: 20px;
+            font-size: 12px; color: rgba(255,255,255,0.8);
+            pointer-events: none; border: 1px solid rgba(255,255,255,0.1);
+            display: flex; gap: 15px; align-items: center;
+            opacity: 0; transition: opacity 0.5s;
+        }
+        .canvas-tips.show { opacity: 1; }
+        .canvas-tips span { display: flex; align-items: center; gap: 6px; }
+        .key-icon { background: rgba(255,255,255,0.2); padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 10px; }
+
+        /* --- 初始引导 (Empty State) --- */
+        .empty-guide {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            text-align: center; color: var(--text-muted); pointer-events: none;
+            display: flex; flex-direction: column; gap: 15px;
+        }
+        .guide-step { font-size: 14px; opacity: 0.7; }
+        .guide-step strong { color: white; opacity: 1; font-weight: 600; margin-right: 5px; }
+
+        /* --- 卡片 --- */
+        .music-card {
+            position: absolute;
+            width: var(--card-width);
+            background: var(--glass-bg);
+            backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px);
+            border-radius: calc(var(--card-width) * 0.09);
+            padding: calc(var(--card-width) * 0.08);
+            box-shadow: 0 10px 40px -10px rgba(0,0,0,0.4);
+            display: flex; flex-direction: column;
+            gap: calc(var(--card-width) * 0.05);
+            cursor: grab; 
+            border: 1px solid rgba(255,255,255,0.15);
+            will-change: transform, left, top;
+            --card-text: #000; --card-sub-text: #8e8e93;
+        }
+        
+        .music-card.selected {
+            border: 2px solid var(--accent-color);
+            box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.3), 0 20px 60px rgba(0,0,0,0.6);
+            z-index: 9999 !important;
+        }
+        
+        .music-card:hover .rotate-handle, .music-card.selected .rotate-handle {
+            opacity: 1; transform: scale(1);
+        }
+
+        .music-card.dragging { cursor: grabbing; transform: scale(1.02); }
+
+        .rotate-handle {
+            position: absolute; bottom: -12px; right: -12px;
+            width: 28px; height: 28px;
+            background: var(--accent-color); border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            color: white; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            cursor: grab; z-index: 10001;
+            opacity: 0; transform: scale(0.5); transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        .rotate-handle svg { width: 14px; height: 14px; fill: white; }
+
+        .album-art {
+            width: 100%; aspect-ratio: 1/1;
+            border-radius: calc(var(--card-width) * 0.05);
+            object-fit: cover;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            background-color: #333; pointer-events: none; display: block;
+        }
+
+        .info-area { display: flex; flex-direction: column; gap: 2px; }
+        .song-title { color: var(--card-text); font-size: calc(var(--card-width) * 0.075); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .artist-name { color: var(--card-sub-text); font-size: calc(var(--card-width) * 0.06); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .progress-container { margin-top: 2px; pointer-events: none; }
+        .progress-bar { height: 3px; background: rgba(0,0,0,0.1); border-radius: 2px; width: 100%; overflow: hidden; }
+        .progress-fill { height: 100%; background: #8e8e93; border-radius: 2px; }
+        .controls-mockup { display: flex; justify-content: center; gap: 15%; margin-top: 4px; color: var(--card-text); pointer-events: none; }
+        .controls-mockup svg { width: calc(var(--card-width) * 0.1); height: calc(var(--card-width) * 0.1); }
+        .hide-text .info-area, .hide-text .progress-container, .hide-text .controls-mockup { display: none; }
+        .hide-text.music-card { padding: calc(var(--card-width) * 0.05); border-radius: calc(var(--card-width) * 0.08); gap: 0; }
+
+        /* --- 侧边栏 --- */
+        .sidebar-header {
+            padding: 18px 20px; font-weight: 600; font-size: 16px;
+            border-bottom: 1px solid var(--border-color); background: var(--panel-bg);
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .sidebar-content { flex: 1; overflow-y: auto; padding: 12px; }
+        .sidebar-footer { padding: 15px 20px; border-top: 1px solid var(--border-color); background: var(--panel-bg); display: flex; flex-direction: column; gap: 12px; }
+
+        .list-item {
+            background: rgba(255,255,255,0.03); border-radius: 10px; padding: 10px; margin-bottom: 8px;
+            border: 1px solid transparent; transition: all 0.2s;
+        }
+        .list-item:hover { background: rgba(255,255,255,0.06); }
+        .list-item.active { background: rgba(10, 132, 255, 0.1); border-color: rgba(10, 132, 255, 0.3); }
+        
+        .item-top { display: flex; gap: 10px; margin-bottom: 8px; }
+        .item-thumb { width: 48px; height: 48px; border-radius: 6px; object-fit: cover; background: #333; }
+        .item-inputs { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+        .mini-input {
+            background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 4px; padding: 5px 8px; color: #ddd; font-size: 12px; width: 100%;
+        }
+        .mini-input:focus { outline: none; border-color: var(--accent-color); background: rgba(0,0,0,0.5); }
+
+        .item-controls { display: flex; justify-content: space-between; align-items: center; padding-top: 4px; }
+        .color-opts { display: flex; gap: 6px; }
+        .dot { width: 14px; height: 14px; border-radius: 50%; cursor: pointer; border: 1px solid rgba(255,255,255,0.2); position: relative; }
+        .dot.active::after { content: ''; position: absolute; top: -3px; left: -3px; right: -3px; bottom: -3px; border: 1px solid var(--accent-color); border-radius: 50%; }
+        .dot.white { background: #eee; }
+        .dot.black { background: #222; }
+        .dot.auto { background: linear-gradient(135deg, #f6d365, #fda085); }
+        .toggle-btn {
+            background: transparent; border: 1px solid rgba(255,255,255,0.15); color: #888;
+            font-size: 10px; padding: 2px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s;
+        }
+        .toggle-btn.on { background: var(--accent-color); color: white; border-color: var(--accent-color); }
+
+        .control-group-label { font-size: 11px; color: #666; margin-bottom: 5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px; }
+        
+        .bulk-actions { display: flex; background: rgba(255,255,255,0.05); border-radius: 8px; padding: 3px; gap: 2px; }
+        .bulk-btn { flex: 1; background: transparent; border: none; color: #aaa; font-size: 11px; padding: 6px; cursor: pointer; border-radius: 6px; }
+        .bulk-btn:hover { background: rgba(255,255,255,0.1); color: white; }
+
+        .primary-btn {
+            background: var(--accent-color); color: white; text-align: center; border: none;
+            padding: 12px; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 13px;
+            width: 100%; transition: opacity 0.2s;
+        }
+        .primary-btn:hover { opacity: 0.9; }
+        .download-btn { background: #34c759; }
+
+        @media (max-width: 768px) {
+            .app-container { flex-direction: column; }
+            .sidebar-section { width: 100%; height: 45%; border-left: none; border-top: 1px solid var(--border-color); }
+            .canvas-section { height: 55%; }
+            .canvas-tips { display: none; } /* 移动端隐藏提示条 */
+        }
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        <div class="canvas-section">
+            <div class="top-bar">
+                <button class="action-btn" onclick="setCanvasSize('mobile')">📱 手机</button>
+                <button class="action-btn active" onclick="setCanvasSize('desktop')">💻 电脑</button>
+                <button class="action-btn" onclick="setCanvasSize('square')">🟦 方形</button>
+                <div style="width:1px; background:rgba(255,255,255,0.15); margin:0 8px; height:16px; align-self:center;"></div>
+                <button class="action-btn" onclick="setBackground('dark')">背景 ⚫️</button>
+                <button class="action-btn" onclick="setBackground('light')">背景 ⚪️</button>
+                <button class="action-btn" onclick="setBackground('auto')">背景 🪄</button>
+            </div>
+
+            <div id="canvas-viewport" onmousedown="deselectAll(event)">
+                <div id="scale-wrapper">
+                    <div id="wallpaper-area" class="bg-dark">
+                        <!-- 初始引导 -->
+                        <div class="empty-guide" id="empty-guide">
+                            <div class="guide-step"><strong>1.</strong> 点击右下角添加图片</div>
+                            <div class="guide-step"><strong>2.</strong> 拖拽移动，右下角旋转</div>
+                            <div class="guide-step"><strong>3.</strong> 在右侧列表编辑信息</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- 底部提示条 -->
+                <div class="canvas-tips" id="canvas-tips">
+                    <span>🖱️ 拖拽移动</span>
+                    <span style="opacity:0.3">|</span>
+                    <span>↻ 右下角旋转</span>
+                    <span style="opacity:0.3">|</span>
+                    <span>🖱️ 空白处取消选中</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="sidebar-section">
+            <div class="sidebar-header">
+                <span>专辑列表</span>
+                <span style="font-size:11px; color:#666;" id="count-label">0 张</span>
+            </div>
+            
+            <div class="sidebar-content" id="playlist-container">
+                <!-- 列表项生成在这里 -->
+            </div>
+            
+            <div class="sidebar-footer">
+                <div>
+                    <div class="control-group-label">统一卡片样式</div>
+                    <div class="bulk-actions">
+                        <button class="bulk-btn" onclick="setAllCardsColor('white')">全白</button>
+                        <button class="bulk-btn" onclick="setAllCardsColor('black')">全黑</button>
+                        <button class="bulk-btn" onclick="setAllCardsColor('auto')">自动</button>
+                    </div>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span class="control-group-label" style="margin:0">卡片缩放</span>
+                    <input type="range" id="size-slider" min="60" max="500" value="200" style="width:65%; accent-color:var(--accent-color);" oninput="manualResize(this.value)">
+                </div>
+                
+                <div style="display:flex; gap:8px;">
+                    <button class="action-btn" style="flex:1; text-align:center;" onclick="startPhysics(true)">✨ 随机重排</button>
+                    <button class="action-btn" style="flex:1; text-align:center;" onclick="toggleAllText()">👁️ 文字开关</button>
+                </div>
+                
+                <div style="display:flex; gap:8px;">
+                    <label for="file-upload" class="primary-btn" style="flex:1;">
+                        + 添加封面
+                        <input type="file" id="file-upload" multiple accept="image/*" style="display:none">
+                    </label>
+                    <button class="primary-btn download-btn" style="flex:1;" onclick="downloadWallpaper()">保存壁纸</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const viewport = document.getElementById('canvas-viewport');
+        const scaleWrapper = document.getElementById('scale-wrapper');
+        const wallpaperArea = document.getElementById('wallpaper-area');
+        const playlistContainer = document.getElementById('playlist-container');
+        const slider = document.getElementById('size-slider');
+        const countLabel = document.getElementById('count-label');
+        const emptyGuide = document.getElementById('empty-guide');
+        const canvasTips = document.getElementById('canvas-tips');
+        
+        let zIndexCounter = 1;
+        let currentSize = 200;
+        let currentScale = 1;
+        let uploadedImages = []; 
+        
+        let bodies = []; 
+        let selectedCardId = null;
+        
+        let physicsRunning = false;
+        let dragTarget = null;
+        let rotateTarget = null;
+        let physicsEnergy = 0; 
+
+        // --- 1. 文件处理 ---
+        const fileInput = document.getElementById('file-upload');
+        fileInput.addEventListener('change', function(e) {
+            const files = e.target.files;
+            if (files.length > 0) {
+                emptyGuide.style.display = 'none';
+                canvasTips.classList.add('show');
+            }
+            let loadedCount = 0;
+            const totalFiles = files.length;
+
+            Array.from(files).forEach((file) => {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    const img = new Image();
+                    img.src = event.target.result;
+                    img.onload = () => {
+                        uploadedImages.push(img);
+                        createCardAndListItem(event.target.result, img);
+                        loadedCount++;
+                        if (loadedCount === totalFiles) {
+                            startPhysics(true);
+                            if(wallpaperArea.dataset.bgMode === 'auto') calculateAverageColor();
+                        }
+                        countLabel.textContent = bodies.length + ' 张';
+                    }
+                }
+                reader.readAsDataURL(file);
+            });
+            this.value = '';
+        });
+
+        function createCardAndListItem(imgSrc, imgObj) {
+            const id = Date.now() + Math.random();
+            
+            // 1. 卡片 DOM
+            const cardEl = document.createElement('div');
+            cardEl.className = 'music-card hide-text';
+            cardEl.id = `card-${id}`;
+            const randomProgress = Math.floor(Math.random() * 50) + 25;
+            cardEl.innerHTML = `
+                <img src="${imgSrc}" class="album-art" draggable="false">
+                <div class="info-area">
+                    <div class="song-title">歌曲名称</div>
+                    <div class="artist-name">歌手</div>
+                </div>
+                <div class="progress-container">
+                    <div class="progress-bar"><div class="progress-fill" style="width: ${randomProgress}%"></div></div>
+                </div>
+                <div class="controls-mockup">
+                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.4;"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
+                    <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.4;"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+                </div>
+                <!-- 旋转手柄: SVG Icon -->
+                <div class="rotate-handle" onmousedown="startRotate(event, '${id}')" ontouchstart="startRotate(event, '${id}')">
+                    <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8l-4.57 1 1-4.57"></path></svg>
+                </div>
+            `;
+            cardEl.onmousedown = (e) => { 
+                if(!e.target.closest('.rotate-handle')) selectItem(id); 
+                e.stopPropagation(); 
+            };
+            wallpaperArea.appendChild(cardEl);
+
+            // 2. 列表项 DOM
+            const itemEl = document.createElement('div');
+            itemEl.className = 'list-item';
+            itemEl.id = `item-${id}`;
+            itemEl.innerHTML = `
+                <div class="item-top">
+                    <img src="${imgSrc}" class="item-thumb">
+                    <div class="item-inputs">
+                        <input type="text" class="mini-input" placeholder="歌曲名称" oninput="updateText('${id}', 'title', this.value)">
+                        <input type="text" class="mini-input" placeholder="歌手/专辑" oninput="updateText('${id}', 'artist', this.value)">
+                    </div>
+                </div>
+                <div class="item-controls">
+                    <div class="color-opts">
+                        <div class="dot white active" onclick="updateColor('${id}', 'white', this)" title="浅色"></div>
+                        <div class="dot black" onclick="updateColor('${id}', 'black', this)" title="深色"></div>
+                        <div class="dot auto" onclick="updateColor('${id}', 'auto', this)" title="取色"></div>
+                    </div>
+                    <button class="toggle-btn" onclick="toggleVisibility('${id}', this)">显示文字</button>
+                </div>
+            `;
+            itemEl.onclick = () => selectItem(id);
+            playlistContainer.appendChild(itemEl);
+            playlistContainer.scrollTop = playlistContainer.scrollHeight;
+
+            // 3. 数据对象
+            const body = {
+                id: id,
+                el: cardEl,
+                itemEl: itemEl,
+                imgObj: imgObj,
+                x: 0, y: 0, rot: 0,
+                vx: 0, vy: 0,
+                radius: currentSize * 0.75, 
+                aspectRatio: 1.16, // 初始为纯封面比例
+                title: '', artist: '',
+                colorMode: 'white',
+                hasText: false,
+                autoColor: null
+            };
+            bodies.push(body);
+            makeDraggable(cardEl, body);
+        }
+
+        // --- 交互逻辑 ---
+        function selectItem(id) {
+            selectedCardId = id;
+            bodies.forEach(b => {
+                if (b.id === id) {
+                    b.el.classList.add('selected');
+                    b.el.style.zIndex = zIndexCounter++;
+                    b.itemEl.classList.add('active');
+                    b.itemEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                } else {
+                    b.el.classList.remove('selected');
+                    b.itemEl.classList.remove('active');
+                }
+            });
+        }
+
+        function deselectAll(e) {
+            if (e.target === viewport || e.target === scaleWrapper || e.target === wallpaperArea) {
+                selectedCardId = null;
+                bodies.forEach(b => {
+                    b.el.classList.remove('selected');
+                    b.itemEl.classList.remove('active');
+                });
+            }
+        }
+
+        function updateText(id, field, value) {
+            const body = bodies.find(b => b.id == id);
+            if (!body) return;
+            body[field] = value;
+            if (field === 'title') body.el.querySelector('.song-title').textContent = value || '歌曲名称';
+            if (field === 'artist') body.el.querySelector('.artist-name').textContent = value || '歌手';
+            // 自动开启文字模式
+            if (value && !body.hasText) toggleVisibility(id, body.itemEl.querySelector('.toggle-btn'), true);
+        }
+
+        function toggleVisibility(id, btn, forceState = null) {
+            const body = bodies.find(b => b.id == id);
+            if (!body) return;
+            const newState = forceState !== null ? forceState : !body.hasText;
+            body.hasText = newState;
+            
+            if (newState) {
+                body.aspectRatio = 1.45; 
+                body.el.classList.remove('hide-text');
+                btn.classList.add('on');
+                btn.textContent = '隐藏';
+            } else {
+                body.aspectRatio = 1.16;
+                body.el.classList.add('hide-text');
+                btn.classList.remove('on');
+                btn.textContent = '显示';
+            }
+            wakeUpPhysics(); 
+        }
+
+        function updateColor(id, mode, dotEl) {
+            const body = bodies.find(b => b.id == id);
+            if (!body) return;
+            body.colorMode = mode;
+            applyCardStyle(body);
+            const dots = body.itemEl.querySelectorAll('.dot');
+            dots.forEach(d => d.classList.remove('active'));
+            dotEl.classList.add('active');
+        }
+
+        function setAllCardsColor(mode) {
+            bodies.forEach(b => {
+                b.colorMode = mode;
+                applyCardStyle(b);
+                const dots = b.itemEl.querySelectorAll('.dot');
+                dots.forEach(d => d.classList.remove('active'));
+                const target = b.itemEl.querySelector(`.dot.${mode}`);
+                if(target) target.classList.add('active');
+            });
+        }
+
+        function toggleAllText() {
+            const anyHidden = bodies.some(b => !b.hasText);
+            bodies.forEach(b => {
+                toggleVisibility(b.id, b.itemEl.querySelector('.toggle-btn'), anyHidden);
+            });
+        }
+
+        function applyCardStyle(body) {
+            const el = body.el;
+            if (body.colorMode === 'white') {
+                el.style.background = 'rgba(255, 255, 255, 0.95)';
+                el.style.setProperty('--card-text', '#000');
+                el.style.setProperty('--card-sub-text', '#8e8e93');
+                el.style.border = '1px solid rgba(255,255,255,0.4)';
+            } else if (body.colorMode === 'black') {
+                el.style.background = 'rgba(28, 28, 30, 0.95)';
+                el.style.setProperty('--card-text', '#fff');
+                el.style.setProperty('--card-sub-text', '#8e8e93');
+                el.style.border = '1px solid rgba(255,255,255,0.1)';
+            } else if (body.colorMode === 'auto') {
+                if (!body.autoColor) {
+                    body.autoColor = getDominantColor(body.imgObj);
+                }
+                const c = body.autoColor;
+                const brightness = (c.r * 299 + c.g * 587 + c.b * 114) / 1000;
+                const isDark = brightness < 128;
+                el.style.background = `rgba(${c.r}, ${c.g}, ${c.b}, 0.9)`;
+                el.style.setProperty('--card-text', isDark ? '#fff' : '#000');
+                el.style.setProperty('--card-sub-text', isDark ? 'rgba(255,255,255,0.7)' : 'rgba(0,0,0,0.6)');
+                el.style.border = '1px solid rgba(255,255,255,0.2)';
+            }
+        }
+
+        function getDominantColor(img) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = 50; canvas.height = 50;
+            ctx.drawImage(img, 0, 0, 50, 50);
+            const data = ctx.getImageData(0, 0, 50, 50).data;
+            let r=0, g=0, b=0, count=0;
+            for(let i=0; i<data.length; i+=4) { r += data[i]; g += data[i+1]; b += data[i+2]; count++; }
+            return { r: Math.floor(r/count), g: Math.floor(g/count), b: Math.floor(b/count) };
+        }
+
+        // --- 核心物理引擎 (v23) ---
+        function startPhysics(resetPositions = false) {
+            const count = bodies.length;
+            if (count === 0) return;
+
+            const areaW = wallpaperArea.offsetWidth;
+            const areaH = wallpaperArea.offsetHeight;
+
+            if (resetPositions) {
+                const totalArea = areaW * areaH;
+                const targetFill = 1.6; 
+                const areaPerCard = (totalArea * targetFill) / count;
+                let autoSize = Math.sqrt(areaPerCard / 1.45);
+                autoSize = Math.max(120, Math.min(500, autoSize)); 
+                updateCardSize(Math.floor(autoSize));
+                slider.value = Math.floor(autoSize);
+
+                bodies.forEach(b => {
+                    const cardW = currentSize + (currentSize * 0.16);
+                    const cardH = currentSize * b.aspectRatio; 
+                    
+                    b.x = Math.random() * (areaW - cardW);
+                    b.y = Math.random() * (areaH - cardH);
+                    b.rot = (Math.random() * 80) - 40;
+                    b.vx = 0; b.vy = 0;
+                });
+            }
+
+            physicsEnergy = 1.0;
+            if (!physicsRunning) {
+                physicsRunning = true;
+                requestAnimationFrame(physicsLoop);
+            }
+        }
+
+        function physicsLoop() {
+            if (!physicsRunning) return;
+
+            const areaW = wallpaperArea.offsetWidth;
+            const areaH = wallpaperArea.offsetHeight;
+            const cardW = currentSize + (currentSize * 0.16);
+            
+            if (!dragTarget && !rotateTarget) {
+                physicsEnergy *= 0.98;
+            } else {
+                physicsEnergy = 1.0;
+            }
+
+            if (physicsEnergy < 0.005) {
+                physicsRunning = false;
+                return;
+            }
+
+            const damping = 0.85; 
+            const maxVelocity = 8; 
+
+            for (let i = 0; i < bodies.length; i++) {
+                const b1 = bodies[i];
+                if (b1 === dragTarget || b1 === rotateTarget) { b1.vx = 0; b1.vy = 0; continue; }
+
+                // Repulsion
+                for (let j = 0; j < bodies.length; j++) {
+                    if (i === j) continue;
+                    const b2 = bodies[j];
+                    let dx = b2.x - b1.x;
+                    let dy = b2.y - b1.y;
+                    let distSq = dx*dx + dy*dy;
+                    
+                    const minDist = (b1.radius + b2.radius) * 0.85; 
+                    
+                    if (distSq < minDist * minDist && distSq > 0.1) {
+                        const dist = Math.sqrt(distSq);
+                        const force = (minDist - dist) * 0.04 * physicsEnergy; 
+                        const nx = dx / dist;
+                        const ny = dy / dist;
+                        b1.vx -= nx * force;
+                        b1.vy -= ny * force;
+                    }
+                }
+
+                // Soft Bounds
+                const currentCardH = currentSize * b1.aspectRatio;
+                const margin = cardW * 0.1; // 10% overflow
+                const boundaryForce = 0.15; 
+
+                if (b1.x < -margin) b1.vx += (Math.abs(b1.x) - margin) * boundaryForce;
+                else if (b1.x > areaW - cardW + margin) b1.vx -= (b1.x - (areaW - cardW + margin)) * boundaryForce;
+                
+                if (b1.y < -margin) b1.vy += (Math.abs(b1.y) - margin) * boundaryForce;
+                else if (b1.y > areaH - currentCardH + margin) b1.vy -= (b1.y - (areaH - currentCardH + margin)) * boundaryForce;
+
+                // Update
+                b1.vx = Math.max(-maxVelocity, Math.min(maxVelocity, b1.vx));
+                b1.vy = Math.max(-maxVelocity, Math.min(maxVelocity, b1.vy));
+                b1.vx *= damping; b1.vy *= damping;
+                
+                if (Math.abs(b1.vx) < 0.05) b1.vx = 0;
+                if (Math.abs(b1.vy) < 0.05) b1.vy = 0;
+
+                b1.x += b1.vx;
+                b1.y += b1.vy;
+
+                b1.el.style.left = `${b1.x}px`;
+                b1.el.style.top = `${b1.y}px`;
+                if (b1 !== rotateTarget) b1.el.style.transform = `rotate(${b1.rot}deg)`;
+            }
+            requestAnimationFrame(physicsLoop);
+        }
+        
+        function wakeUpPhysics() {
+            physicsEnergy = 1.0; 
+            if (!physicsRunning) {
+                physicsRunning = true;
+                requestAnimationFrame(physicsLoop);
+            }
+        }
+
+        // --- Drag & Rotate ---
+        function makeDraggable(el, body) {
+            const startDrag = (clientX, clientY) => {
+                if (rotateTarget) return; 
+                selectItem(body.id);
+                dragTarget = body;
+                el.classList.add('dragging');
+                wakeUpPhysics();
+                return { startX: clientX, startY: clientY, startBodyX: body.x, startBodyY: body.y };
+            };
+            const onMove = (clientX, clientY, context) => {
+                const { startX, startY, startBodyX, startBodyY } = context;
+                const dx = (clientX - startX) / currentScale;
+                const dy = (clientY - startY) / currentScale;
+                body.x = startBodyX + dx;
+                body.y = startBodyY + dy;
+                body.vx = 0; body.vy = 0;
+                el.style.left = `${body.x}px`;
+                el.style.top = `${body.y}px`;
+                wakeUpPhysics(); 
+            };
+            const onEnd = () => { dragTarget = null; el.classList.remove('dragging'); };
+
+            el.addEventListener('mousedown', function(e) {
+                if(e.target.closest('.rotate-handle')) return;
+                const ctx = startDrag(e.clientX, e.clientY);
+                if (!ctx) return;
+                const move = (ev) => onMove(ev.clientX, ev.clientY, ctx);
+                const end = () => { onEnd(); document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', end); };
+                document.addEventListener('mousemove', move); document.addEventListener('mouseup', end);
+            });
+            el.addEventListener('touchstart', function(e) {
+                 if(e.target.closest('.rotate-handle')) return;
+                 const t = e.touches[0];
+                 const ctx = startDrag(t.clientX, t.clientY);
+                 if (!ctx) return;
+                 const move = (ev) => { onMove(ev.touches[0].clientX, ev.touches[0].clientY, ctx); ev.preventDefault(); };
+                 const end = () => { onEnd(); document.removeEventListener('touchmove', move); document.removeEventListener('touchend', end); };
+                 document.addEventListener('touchmove', move, {passive: false}); document.addEventListener('touchend', end);
+            }, {passive: false});
+        }
+
+        function startRotate(e, id) {
+            e.stopPropagation(); e.preventDefault();
+            const body = bodies.find(b => b.id == id);
+            if (!body) return;
+            rotateTarget = body;
+            const rect = body.el.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            const onRotateMove = (ev) => {
+                const clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
+                const clientY = ev.touches ? ev.touches[0].clientY : ev.clientY;
+                const dx = clientX - centerX;
+                const dy = clientY - centerY;
+                const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+                body.rot = angle - 45; 
+                body.el.style.transform = `rotate(${body.rot}deg)`;
+            };
+            const onRotateEnd = () => {
+                rotateTarget = null;
+                document.removeEventListener('mousemove', onRotateMove); document.removeEventListener('mouseup', onRotateEnd);
+                document.removeEventListener('touchmove', onRotateMove); document.removeEventListener('touchend', onRotateEnd);
+            };
+            document.addEventListener('mousemove', onRotateMove); document.addEventListener('mouseup', onRotateEnd);
+            document.addEventListener('touchmove', onRotateMove, {passive: false}); document.addEventListener('touchend', onRotateEnd);
+        }
+
+        function updateCardSize(val) {
+            currentSize = parseInt(val);
+            document.documentElement.style.setProperty('--card-width', `${val}px`);
+            bodies.forEach(b => b.radius = currentSize * 0.75);
+            wakeUpPhysics();
+        }
+        function manualResize(val) { updateCardSize(val); }
+        
+        const resizeObserver = new ResizeObserver(entries => { for (let entry of entries) fitCanvasToScreen(); });
+        resizeObserver.observe(viewport);
+        function fitCanvasToScreen() {
+            const availW = viewport.clientWidth - 30;
+            const availH = viewport.clientHeight - 30;
+            const targetW = wallpaperArea.offsetWidth;
+            const targetH = wallpaperArea.offsetHeight;
+            const scaleW = availW / targetW;
+            const scaleH = availH / targetH;
+            currentScale = Math.min(scaleW, scaleH) * 0.95;
+            scaleWrapper.style.transform = `scale(${currentScale})`;
+            scaleWrapper.style.width = `${targetW}px`;
+            scaleWrapper.style.height = `${targetH}px`;
+        }
+        function setCanvasSize(type) {
+            const buttons = document.querySelectorAll('.top-bar .action-btn');
+            buttons.forEach(btn => btn.classList.remove('active'));
+            const activeButton = Array.from(buttons).find(btn => btn.getAttribute('onclick').includes(`'${type}'`));
+            if (activeButton) activeButton.classList.add('active');
+
+            if (type === 'mobile') { wallpaperArea.style.width = '540px'; wallpaperArea.style.height = '1170px'; }
+            else if (type === 'desktop') { wallpaperArea.style.width = '1280px'; wallpaperArea.style.height = '720px'; }
+            else if (type === 'square') { wallpaperArea.style.width = '1000px'; wallpaperArea.style.height = '1000px'; }
+            
+            requestAnimationFrame(() => { fitCanvasToScreen(); if (bodies.length > 0) startPhysics(true); });
+        }
+        function setBackground(mode) {
+            wallpaperArea.dataset.bgMode = mode;
+            wallpaperArea.classList.remove('bg-light', 'bg-dark');
+            wallpaperArea.style.background = '';
+            if (mode === 'dark') wallpaperArea.classList.add('bg-dark');
+            else if (mode === 'light') wallpaperArea.classList.add('bg-light');
+            else if (mode === 'auto') calculateAverageColor();
+        }
+        function calculateAverageColor() {
+            if (uploadedImages.length === 0) return;
+            let r = 0, g = 0, b = 0, count = 0;
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = 50; canvas.height = 50;
+            const sampleCount = Math.min(uploadedImages.length, 5);
+            for(let i=0; i<sampleCount; i++) {
+                ctx.drawImage(uploadedImages[i], 0, 0, 50, 50);
+                const data = ctx.getImageData(0, 0, 50, 50).data;
+                const centerIdx = (25 * 50 + 25) * 4;
+                r += data[centerIdx]; g += data[centerIdx+1]; b += data[centerIdx+2]; count++;
+            }
+            r = Math.floor(r/count*0.5); g = Math.floor(g/count*0.5); b = Math.floor(b/count*0.5);
+            wallpaperArea.style.background = `rgb(${r}, ${g}, ${b})`;
+        }
+        function downloadWallpaper() {
+            if(bodies.length === 0) { alert("请先上传图片"); return; }
+            deselectAll({target: viewport});
+            const originalTransform = scaleWrapper.style.transform;
+            scaleWrapper.style.transform = 'none'; 
+            html2canvas(wallpaperArea, {
+                scale: 2, useCORS: true, backgroundColor: null,
+                width: wallpaperArea.offsetWidth, height: wallpaperArea.offsetHeight, x: 0, y: 0
+            }).then(canvas => {
+                scaleWrapper.style.transform = originalTransform;
+                const link = document.createElement('a');
+                link.download = `Music-Wall-${new Date().getTime()}.png`;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+            });
+        }
+        setCanvasSize('desktop');
+    </script>
+</body>
+</html>
